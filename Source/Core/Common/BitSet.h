@@ -2,89 +2,15 @@
 
 #pragma once
 
+#include <bit>
+#include <concepts>
 #include <cstddef>
 #include <initializer_list>
-#include <type_traits>
+
 #include "Common/CommonTypes.h"
 
-#ifdef _WIN32
-
-#include <intrin.h>
-
 namespace Common
 {
-template <typename T>
-constexpr int CountSetBits(T v)
-{
-  // from https://graphics.stanford.edu/~seander/bithacks.html
-  // GCC has this built in, but MSVC's intrinsic will only emit the actual
-  // POPCNT instruction, which we're not depending on
-  v = v - ((v >> 1) & (T) ~(T)0 / 3);
-  v = (v & (T) ~(T)0 / 15 * 3) + ((v >> 2) & (T) ~(T)0 / 15 * 3);
-  v = (v + (v >> 4)) & (T) ~(T)0 / 255 * 15;
-  return (T)(v * ((T) ~(T)0 / 255)) >> (sizeof(T) - 1) * 8;
-}
-inline int LeastSignificantSetBit(u8 val)
-{
-  unsigned long index;
-  _BitScanForward(&index, val);
-  return (int)index;
-}
-inline int LeastSignificantSetBit(u16 val)
-{
-  unsigned long index;
-  _BitScanForward(&index, val);
-  return (int)index;
-}
-inline int LeastSignificantSetBit(u32 val)
-{
-  unsigned long index;
-  _BitScanForward(&index, val);
-  return (int)index;
-}
-inline int LeastSignificantSetBit(u64 val)
-{
-  unsigned long index;
-  _BitScanForward64(&index, val);
-  return (int)index;
-}
-#else
-namespace Common
-{
-constexpr int CountSetBits(u8 val)
-{
-  return __builtin_popcount(val);
-}
-constexpr int CountSetBits(u16 val)
-{
-  return __builtin_popcount(val);
-}
-constexpr int CountSetBits(u32 val)
-{
-  return __builtin_popcount(val);
-}
-constexpr int CountSetBits(u64 val)
-{
-  return __builtin_popcountll(val);
-}
-inline int LeastSignificantSetBit(u8 val)
-{
-  return __builtin_ctz(val);
-}
-inline int LeastSignificantSetBit(u16 val)
-{
-  return __builtin_ctz(val);
-}
-inline int LeastSignificantSetBit(u32 val)
-{
-  return __builtin_ctz(val);
-}
-inline int LeastSignificantSetBit(u64 val)
-{
-  return __builtin_ctzll(val);
-}
-#endif
-
 // Similar to std::bitset, this is a class which encapsulates a bitset, i.e.
 // using the set bits of an integer to represent a set of integers.  Like that
 // class, it acts like an array of bools:
@@ -103,28 +29,26 @@ inline int LeastSignificantSetBit(u64 val)
 //   operation.)
 // - Counting set bits using .Count() - see comment on that method.
 
-template <typename IntTy>
+template <std::unsigned_integral IntTy>
 class BitSet
 {
-  static_assert(!std::is_signed<IntTy>::value, "BitSet should not be used with signed types");
-
 public:
   // A reference to a particular bit, returned from operator[].
   class Ref
   {
   public:
-    constexpr Ref(Ref&& other) : m_bs(other.m_bs), m_mask(other.m_mask) {}
-    constexpr Ref(BitSet* bs, IntTy mask) : m_bs(bs), m_mask(mask) {}
-    constexpr operator bool() const { return (m_bs->m_val & m_mask) != 0; }
-    bool operator=(bool set)
+    constexpr Ref(Ref&& other) : m_bs(other.m_bs), m_shift(other.m_shift) {}
+    constexpr Ref(BitSet* bs, size_t shift) : m_bs(bs), m_shift(shift) {}
+    constexpr operator bool() const { return (m_bs->m_val >> m_shift) & 1; }
+    constexpr Ref& operator=(bool set)
     {
-      m_bs->m_val = (m_bs->m_val & ~m_mask) | (set ? m_mask : 0);
-      return set;
+      m_bs->m_val = (m_bs->m_val & ~(!set << m_shift)) | (set << m_shift);
+      return *this;
     }
 
   private:
     BitSet* m_bs;
-    IntTy m_mask;
+    size_t m_shift;
   };
 
   // A STL-like iterator is required to be able to use range-based for loops.
@@ -132,6 +56,9 @@ public:
   {
   public:
     constexpr Iterator(const Iterator& other) : m_val(other.m_val), m_bit(other.m_bit) {}
+    using value_type = int;
+    using difference_type = int;
+    constexpr Iterator() : m_val(0), m_bit(-1) {}
     constexpr Iterator(IntTy val, int bit) : m_val(val), m_bit(bit) {}
     Iterator& operator=(Iterator other)
     {
@@ -146,8 +73,8 @@ public:
       }
       else
       {
-        int bit = LeastSignificantSetBit(m_val);
-        m_val &= ~(1 << bit);
+        int bit = std::countr_zero(m_val);
+        m_val &= ~(IntTy{1} << bit);
         m_bit = bit;
       }
       return *this;
@@ -167,22 +94,23 @@ public:
     int m_bit;
   };
 
-  constexpr BitSet() : m_val(0) {}
+  constexpr BitSet() = default;
   constexpr explicit BitSet(IntTy val) : m_val(val) {}
-  BitSet(std::initializer_list<int> init)
+  constexpr BitSet(std::initializer_list<int> init)
   {
-    m_val = 0;
     for (int bit : init)
-      m_val |= (IntTy)1 << bit;
+      m_val |= IntTy{1} << bit;
   }
+
+  constexpr static BitSet AllTrue() { return BitSet(~IntTy{0}); }
 
   constexpr static BitSet AllTrue(size_t count)
   {
-    return BitSet(count == sizeof(IntTy) * 8 ? ~(IntTy)0 : (((IntTy)1 << count) - 1));
+    return BitSet(count == sizeof(IntTy) * 8 ? ~IntTy{0} : ((IntTy{1} << count) - 1));
   }
 
-  Ref operator[](size_t bit) { return Ref(this, (IntTy)1 << bit); }
-  constexpr const Ref operator[](size_t bit) const { return (*const_cast<BitSet*>(this))[bit]; }
+  constexpr Ref operator[](size_t bit) { return Ref(this, bit); }
+  constexpr Ref operator[](size_t bit) const { return (*const_cast<BitSet*>(this))[bit]; }
   constexpr bool operator==(BitSet other) const { return m_val == other.m_val; }
   constexpr bool operator!=(BitSet other) const { return m_val != other.m_val; }
   constexpr bool operator<(BitSet other) const { return m_val < other.m_val; }
@@ -203,10 +131,17 @@ public:
   // Dolphin's official builds do not currently assume POPCNT support on x86,
   // so slower explicit bit twiddling is generated.  Still should generally
   // be faster than a loop.
-  constexpr unsigned int Count() const { return CountSetBits(m_val); }
+  constexpr unsigned int Count() const { return std::popcount(m_val); }
   constexpr Iterator begin() const { return ++Iterator(m_val, 0); }
   constexpr Iterator end() const { return Iterator(m_val, -1); }
-  IntTy m_val;
+
+  template <std::unsigned_integral IntTyTo>
+  constexpr BitSet<IntTyTo> Cast()
+  {
+    return BitSet<IntTyTo>((IntTyTo)m_val);
+  }
+
+  IntTy m_val{};
 };
 }  // namespace Common
 

@@ -3,15 +3,12 @@
 
 #include "InputCommon/ControllerEmu/ControlGroup/IMUCursor.h"
 
-#include <memory>
 #include <string>
 
 #include "Common/Common.h"
 #include "Common/MathUtil.h"
 
-#include "InputCommon/ControlReference/ControlReference.h"
 #include "InputCommon/ControllerEmu/Control/Control.h"
-#include "InputCommon/ControllerEmu/Control/Input.h"
 
 namespace ControllerEmu
 {
@@ -26,7 +23,7 @@ IMUCursor::IMUCursor(std::string name_, std::string ui_name_)
           ControlGroup::DefaultValue::Enabled)
 #endif
 {
-  AddInput(Translate, _trans("Recenter"));
+  AddInput(Translatability::Translate, _trans("Recenter"));
 
   // Default values chosen to reach screen edges in most games including the Wii Menu.
 
@@ -52,7 +49,7 @@ IMUCursor::IMUCursor(std::string name_, std::string ui_name_)
 
 ControlState IMUCursor::GetTotalYaw() const
 {
-  return m_yaw_setting.GetValue() * MathUtil::TAU / 360;
+  return MathUtil::DegreesToRadians(m_yaw_setting.GetValue());
 }
 
 ControlState IMUCursor::GetAccelWeight() const

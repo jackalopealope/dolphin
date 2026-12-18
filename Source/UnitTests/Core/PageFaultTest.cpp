@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <chrono>
-#include <fmt/format.h>
 
 #include "Common/CommonTypes.h"
-#include "Common/Timer.h"
+#include "Common/ScopeGuard.h"
+#include "Core/Core.h"
 #include "Core/MemTools.h"
-#include "Core/PowerPC/JitCommon/JitBase.h"
 #include "Core/PowerPC/JitInterface.h"
+#include "Core/System.h"
+
+#include "StubJit.h"
 
 // include order is important
 #include <gtest/gtest.h>  // NOLINT
@@ -22,31 +24,22 @@ enum
 #endif
 };
 
-class PageFaultFakeJit : public JitBase
+class PageFaultFakeJit : public StubJit
 {
 public:
-  // CPUCoreBase methods
-  void Init() override {}
-  void Shutdown() override {}
-  void ClearCache() override {}
-  void Run() override {}
-  void SingleStep() override {}
-  const char* GetName() const override { return nullptr; }
-  // JitBase methods
-  JitBaseBlockCache* GetBlockCache() override { return nullptr; }
-  void Jit(u32 em_address) override {}
-  const CommonAsmRoutinesBase* GetAsmRoutines() override { return nullptr; }
-  virtual bool HandleFault(uintptr_t access_address, SContext* ctx) override
+  explicit PageFaultFakeJit(Core::System& system) : StubJit(system) {}
+
+  bool HandleFault(uintptr_t access_address, SContext* ctx) override
   {
-    m_pre_unprotect_time = std::chrono::high_resolution_clock::now();
+    m_pre_unprotect_time = Clock::now();
     Common::UnWriteProtectMemory(m_data, PAGE_GRAN, /*allowExecute*/ false);
-    m_post_unprotect_time = std::chrono::high_resolution_clock::now();
+    m_post_unprotect_time = Clock::now();
     return true;
   }
 
   void* m_data = nullptr;
-  std::chrono::time_point<std::chrono::high_resolution_clock> m_pre_unprotect_time,
-      m_post_unprotect_time;
+  TimePoint m_pre_unprotect_time;
+  TimePoint m_post_unprotect_time;
 };
 
 #ifdef _MSC_VER
@@ -63,29 +56,31 @@ static void ASAN_DISABLE perform_invalid_access(void* data)
 TEST(PageFault, PageFault)
 {
   if (!EMM::IsExceptionHandlerSupported())
-  {
-    // TODO: Use GTEST_SKIP() instead when GTest is updated to 1.10+
-    return;
-  }
+    GTEST_SKIP() << "Skipping PageFault test because exception handler is unsupported.";
+
   EMM::InstallExceptionHandler();
   void* data = Common::AllocateMemoryPages(PAGE_GRAN);
   EXPECT_NE(data, nullptr);
   Common::WriteProtectMemory(data, PAGE_GRAN, false);
 
-  PageFaultFakeJit pfjit;
-  JitInterface::SetJit(&pfjit);
+  Core::DeclareAsCPUThread();
+  Common::ScopeGuard cpu_thread_guard([] { Core::UndeclareAsCPUThread(); });
+
+  auto& system = Core::System::GetInstance();
+  auto unique_pfjit = std::make_unique<PageFaultFakeJit>(system);
+  auto& pfjit = *unique_pfjit;
+  system.GetJitInterface().SetJit(std::move(unique_pfjit));
   pfjit.m_data = data;
 
-  auto start = std::chrono::high_resolution_clock::now();
+  auto start = Clock::now();
   perform_invalid_access(data);
-  auto end = std::chrono::high_resolution_clock::now();
+  auto end = Clock::now();
 
-  auto difference_in_nanoseconds = [](auto start, auto end) {
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
+  auto difference_in_nanoseconds = [](auto diff_start, auto diff_end) {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(diff_end - diff_start).count();
   };
 
   EMM::UninstallExceptionHandler();
-  JitInterface::SetJit(nullptr);
 
   fmt::print("page fault timing:\n");
   fmt::print("start->HandleFault     {} ns\n",
@@ -95,4 +90,6 @@ TEST(PageFault, PageFault)
   fmt::print("HandleFault->end       {} ns\n",
              difference_in_nanoseconds(pfjit.m_post_unprotect_time, end));
   fmt::print("total                  {} ns\n", difference_in_nanoseconds(start, end));
+
+  system.GetJitInterface().SetJit(nullptr);
 }

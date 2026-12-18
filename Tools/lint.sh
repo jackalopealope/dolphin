@@ -7,8 +7,10 @@ set -euo pipefail
 # use Windows' git when working under path mounted from host on wsl2
 # inspired by https://markentier.tech/posts/2020/10/faster-git-under-wsl2/#solution
 GIT=git
-if [ "$(stat --file-system --format=%T `pwd -P`)" == "v9fs" ]; then
-  GIT=git.exe
+if [ "$(uname -s)" == "Linux" ]; then
+  if [ "$(stat --file-system --format=%T `pwd -P`)" == "v9fs" ]; then
+    GIT=git.exe
+  fi
 fi
 
 if ! [ -x "$(command -v $GIT)" ]; then
@@ -16,8 +18,8 @@ if ! [ -x "$(command -v $GIT)" ]; then
   exit 1
 fi
 
-REQUIRED_CLANG_FORMAT_MAJOR=12
-REQUIRED_CLANG_FORMAT_MINOR=0
+REQUIRED_CLANG_FORMAT_MAJOR=19
+REQUIRED_CLANG_FORMAT_MINOR=1
 CLANG_FORMAT=clang-format
 CLANG_FORMAT_MAJOR=clang-format-${REQUIRED_CLANG_FORMAT_MAJOR}
 CLANG_FORMAT_MAJOR_MINOR=${CLANG_FORMAT_MAJOR}.${REQUIRED_CLANG_FORMAT_MINOR}
@@ -69,8 +71,12 @@ function java_setup() {
   if [ "$did_java_setup" = 1 ]; then
     return
   fi
+  if [ -z "${ANDROID_STUDIO_ROOT:-}" ]; then
+    echo >&2 "error: must set ANDROID_STUDIO_ROOT environment variable to the IDE installation directory"
+    exit 1
+  fi
   if [ ! -x "${ANDROID_STUDIO_ROOT}/bin/format.sh" ]; then
-    echo >&2 "error: must set ANDROID_STUDIO_ROOT environment variable to the IDE installation directory (current: ${ANDROID_STUDIO_ROOT})"
+    echo >&2 "error: no executable bin/format.sh found in ANDROID_STUDIO_ROOT (${ANDROID_STUDIO_ROOT})"
     exit 1
   fi
   java_temp_dir="$(mktemp -d)"
@@ -101,17 +107,17 @@ function java_check() {
 # Loop through each modified file.
 for f in ${modified_files}; do
   # Filter them.
-  if echo "${f}" | egrep -q "[.]java$"; then
+  if echo "${f}" | grep -E -q "[.]java$"; then
     # Copy Java files to a temporary directory
     java_setup
     mkdir -p $(dirname "${java_temp_dir}/${f}")
     cp "${f}" "${java_temp_dir}/${f}"
     continue
   fi
-  if ! echo "${f}" | egrep -q "[.](cpp|h|mm)$"; then
+  if ! echo "${f}" | grep -E -q "[.](cpp|h|mm)$"; then
     continue
   fi
-  if ! echo "${f}" | egrep -q "^Source"; then
+  if ! echo "${f}" | grep -E -q "^Source"; then
     continue
   fi
 

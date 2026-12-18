@@ -21,7 +21,6 @@ struct Pixel
   u8 a = 0;
 
   bool operator==(const Pixel& o) const { return r == o.r && g == o.g && b == o.b && a == o.a; }
-  bool operator!=(const Pixel& o) const { return !(o == *this); }
 };
 
 using Point = Common::TVec2<u32>;
@@ -45,7 +44,7 @@ struct ImagePixelData
   u32 height = 0;
 };
 
-void CopyImageRegion(const ImagePixelData& src, ImagePixelData& dst, const Rect& src_region,
+bool CopyImageRegion(const ImagePixelData& src, ImagePixelData& dst, const Rect& src_region,
                      const Rect& dst_region);
 
 std::optional<ImagePixelData> LoadImage(const std::string& path);

@@ -3,13 +3,9 @@
 
 #pragma once
 
-#include <SFML/Network/Packet.hpp>
-
 #include <map>
-#include <memory>
 #include <mutex>
-#include <queue>
-#include <sstream>
+#include <optional>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -22,31 +18,31 @@
 #include "Common/TraversalClient.h"
 #include "Core/NetPlayProto.h"
 #include "Core/SyncIdentifier.h"
-#include "InputCommon/GCPadStatus.h"
 #include "UICommon/NetPlayIndex.h"
 
 namespace NetPlay
 {
 class NetPlayUI;
+struct SaveSyncInfo;
 
-class NetPlayServer : public TraversalClientClient
+class NetPlayServer : public Common::TraversalClientClient
 {
 public:
   void ThreadFunc();
-  void SendAsync(sf::Packet&& packet, PlayerId pid, u8 channel_id = DEFAULT_CHANNEL);
-  void SendAsyncToClients(sf::Packet&& packet, PlayerId skip_pid = 0,
+  void SendAsync(NetPacket&& packet, PlayerId pid, u8 channel_id = DEFAULT_CHANNEL);
+  void SendAsyncToClients(NetPacket&& packet, PlayerId skip_pid = 0,
                           u8 channel_id = DEFAULT_CHANNEL);
-  void SendChunked(sf::Packet&& packet, PlayerId pid, const std::string& title = "");
-  void SendChunkedToClients(sf::Packet&& packet, PlayerId skip_pid = 0,
+  void SendChunked(NetPacket&& packet, PlayerId pid, const std::string& title = "");
+  void SendChunkedToClients(NetPacket&& packet, PlayerId skip_pid = 0,
                             const std::string& title = "");
 
   NetPlayServer(u16 port, bool forward_port, NetPlayUI* dialog,
                 const NetTraversalConfig& traversal_config);
-  ~NetPlayServer();
+  ~NetPlayServer() override;
 
   bool ChangeGame(const SyncIdentifier& sync_identifier, const std::string& netplay_name);
-  bool ComputeMD5(const SyncIdentifier& sync_identifier);
-  bool AbortMD5();
+  bool ComputeGameDigest(const SyncIdentifier& sync_identifier);
+  bool AbortGameDigest();
   void SendChatMessage(const std::string& msg);
 
   bool DoAllPlayersHaveIPLDump() const;
@@ -105,7 +101,7 @@ private:
 
   struct AsyncQueueEntry
   {
-    sf::Packet packet;
+    NetPacket packet;
     PlayerId target_pid{};
     TargetMode target_mode{};
     u8 channel_id = 0;
@@ -113,39 +109,52 @@ private:
 
   struct ChunkedDataQueueEntry
   {
-    sf::Packet packet;
+    NetPacket packet;
     PlayerId target_pid{};
     TargetMode target_mode{};
     std::string title;
   };
 
   bool SetupNetSettings();
-  bool SyncSaveData();
+  std::optional<SaveSyncInfo> CollectSaveSyncInfo();
+  bool SyncSaveData(const SaveSyncInfo& sync_info);
   bool SyncCodes();
   void CheckSyncAndStartGame();
 
   u64 GetInitialNetPlayRTC() const;
 
-  void SendToClients(const sf::Packet& packet, PlayerId skip_pid = 0,
+  template <typename... Data>
+  void SendResponseToPlayer(const Client& player, const MessageID message_id,
+                            Data&&... data_to_send);
+  template <typename... Data>
+  void SendResponseToAllPlayers(const MessageID message_id, Data&&... data_to_send);
+  void SendToClients(const NetPacket& packet, PlayerId skip_pid = 0,
                      u8 channel_id = DEFAULT_CHANNEL);
-  void Send(ENetPeer* socket, const sf::Packet& packet, u8 channel_id = DEFAULT_CHANNEL);
-  ConnectionError OnConnect(ENetPeer* socket, sf::Packet& rpac);
+  void Send(ENetPeer* socket, const NetPacket& packet, u8 channel_id = DEFAULT_CHANNEL);
+  ConnectionError OnConnect(ENetPeer* socket, NetPacket& received_packet);
   unsigned int OnDisconnect(const Client& player);
-  unsigned int OnData(sf::Packet& packet, Client& player);
+  unsigned int OnData(NetPacket& packet, Client& player);
 
   void OnTraversalStateChanged() override;
   void OnConnectReady(ENetAddress) override {}
-  void OnConnectFailed(TraversalConnectFailedReason) override {}
+  void OnConnectFailed(Common::TraversalConnectFailedReason) override {}
+  void OnTtlDetermined(u8 ttl) override;
   void UpdatePadMapping();
   void UpdateGBAConfig();
   void UpdateWiimoteMapping();
   std::vector<std::pair<std::string, std::string>> GetInterfaceListInternal() const;
   void ChunkedDataThreadFunc();
-  void ChunkedDataSend(sf::Packet&& packet, PlayerId pid, const TargetMode target_mode);
+  void ChunkedDataSend(NetPacket&& packet, PlayerId pid, const TargetMode target_mode);
   void ChunkedDataAbort();
 
   void SetupIndex();
   bool PlayerHasControllerMapped(PlayerId pid) const;
+
+  // pulled from OnConnect()
+  void AssignNewUserAPad(const Client& player);
+  // pulled from OnConnect()
+  // returns the PID given
+  PlayerId GiveFirstAvailableIDTo(ENetPeer* player);
 
   NetSettings m_settings;
 
@@ -170,7 +179,7 @@ private:
 
   std::map<PlayerId, Client> m_players;
 
-  std::unordered_map<u32, std::vector<std::pair<PlayerId, u64>>> m_timebase_by_frame;
+  std::unordered_map<u32, std::unordered_map<PlayerId, u64>> m_timebase_by_frame;
   bool m_desync_detected = false;
 
   struct
@@ -182,8 +191,8 @@ private:
     std::recursive_mutex chunked_data_queue_write;
   } m_crit;
 
-  Common::SPSCQueue<AsyncQueueEntry, false> m_async_queue;
-  Common::SPSCQueue<ChunkedDataQueueEntry, false> m_chunked_data_queue;
+  Common::SPSCQueue<AsyncQueueEntry> m_async_queue;
+  Common::SPSCQueue<ChunkedDataQueueEntry> m_chunked_data_queue;
 
   SyncIdentifier m_selected_game_identifier;
   std::string m_selected_game_name;
@@ -196,7 +205,7 @@ private:
   bool m_abort_chunked_data = false;
 
   ENetHost* m_server = nullptr;
-  TraversalClient* m_traversal_client = nullptr;
+  Common::TraversalClient* m_traversal_client = nullptr;
   NetPlayUI* m_dialog = nullptr;
   NetPlayIndex m_index;
 };

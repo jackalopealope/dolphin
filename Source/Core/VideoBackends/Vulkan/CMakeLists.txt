@@ -17,8 +17,8 @@ add_library(videovulkan
   VKPerfQuery.h
   VKPipeline.cpp
   VKPipeline.h
-  VKRenderer.cpp
-  VKRenderer.h
+  VKGfx.cpp
+  VKGfx.h
   VKShader.cpp
   VKShader.h
   VKStreamBuffer.cpp
@@ -43,15 +43,22 @@ PUBLIC
   videocommon
 
 PRIVATE
-  # Link against glslang, the other necessary libraries are referenced by the executable.
-  glslang
-  xxhash
+  xxhash::xxhash
 )
+
+if (ANDROID AND _M_ARM_64)
+  target_link_libraries(videovulkan
+  PRIVATE
+      adrenotools
+  )
+endif()
 
 # Only include the Vulkan headers when building the Vulkan backend
 target_include_directories(videovulkan
 PRIVATE
-  ${CMAKE_SOURCE_DIR}/Externals/Vulkan/Include
+  ${PROJECT_SOURCE_DIR}/Externals/Vulkan-Headers/include
+  ${PROJECT_SOURCE_DIR}/Externals/VulkanMemoryAllocator/include
+  ${PROJECT_SOURCE_DIR}/Externals/libadrenotools/include
 )
 
 if(MSVC)

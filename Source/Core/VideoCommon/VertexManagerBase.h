@@ -4,17 +4,26 @@
 #pragma once
 
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "Common/BitSet.h"
 #include "Common/CommonTypes.h"
 #include "Common/MathUtil.h"
+#include "Common/SmallVector.h"
+#include "VideoCommon/CPUCull.h"
 #include "VideoCommon/IndexGenerator.h"
 #include "VideoCommon/RenderState.h"
 #include "VideoCommon/ShaderCache.h"
+#include "VideoCommon/TextureCacheBase.h"
+#include "VideoCommon/VideoEvents.h"
 
+class AbstractFramebuffer;
 class DataReader;
+class FramebufferManager;
+class GeometryShaderManager;
 class NativeVertexFormat;
+class PixelShaderManager;
 class PointerWrap;
 struct PortableVertexDeclaration;
 
@@ -39,7 +48,7 @@ enum TexelBufferFormat : u32
 namespace OpcodeDecoder
 {
 enum class Primitive : u8;
-};
+}
 
 class VertexManagerBase
 {
@@ -73,6 +82,8 @@ private:
       {
         return normal_vertex_count + anamorphic_vertex_count + other_vertex_count;
       }
+
+      MathUtil::RunningMean<float> average_ratio;
     };
 
     ProjectionCounts perspective;
@@ -90,7 +101,7 @@ public:
   // Texel buffer will fit the maximum size of an encoded GX texture. 1024x1024, RGBA8 = 4MB.
   static constexpr u32 VERTEX_STREAM_BUFFER_SIZE = 48 * 1024 * 1024;
   static constexpr u32 INDEX_STREAM_BUFFER_SIZE = 8 * 1024 * 1024;
-  static constexpr u32 UNIFORM_STREAM_BUFFER_SIZE = 32 * 1024 * 1024;
+  static constexpr u32 UNIFORM_STREAM_BUFFER_SIZE = 64 * 1024 * 1024;
   static constexpr u32 TEXEL_STREAM_BUFFER_SIZE = 16 * 1024 * 1024;
 
   VertexManagerBase();
@@ -100,11 +111,18 @@ public:
 
   PrimitiveType GetCurrentPrimitiveType() const { return m_current_primitive_type; }
   void AddIndices(OpcodeDecoder::Primitive primitive, u32 num_vertices);
+  bool AreAllVerticesCulled(VertexLoaderBase* loader, OpcodeDecoder::Primitive primitive,
+                            const u8* src, u32 count);
   virtual DataReader PrepareForAdditionalData(OpcodeDecoder::Primitive primitive, u32 count,
                                               u32 stride, bool cullall);
+  /// Switch cullall off after a call to PrepareForAdditionalData with cullall true
+  /// Expects that you will add a nonzero number of primitives before the next flush
+  /// Returns whether cullall was changed (false if cullall was already off)
+  DataReader DisableCullAll(u32 stride);
   void FlushData(u32 count, u32 stride);
 
   void Flush();
+  bool HasSendableVertices() const { return !m_is_flushed && !m_cull_all; }
 
   void DoState(PointerWrap& p);
 
@@ -140,6 +158,9 @@ public:
                                  u32* out_offset, const void* palette_data, u32 palette_size,
                                  TexelBufferFormat palette_format, u32* out_palette_offset);
 
+  // Call if active config changes
+  void OnConfigChange();
+
   // CPU access tracking - call after a draw call is made.
   void OnDraw();
 
@@ -152,6 +173,29 @@ public:
   // Call at the end of a frame.
   void OnEndFrame();
 
+  struct SubmittedSampledTexture
+  {
+    RcTcacheEntry entry;
+    SamplerState sampler;
+    u32 index = 0;
+  };
+
+  struct SubmittedDrawCallData
+  {
+    const AbstractPipeline* pipeline = nullptr;
+    AbstractFramebuffer* frame_buffer = nullptr;
+    u32 base_index = 0;
+    u32 base_vertex = 0;
+    u32 index_size = 0;
+    u32 vertex_stride = 0;
+    PrimitiveType primitive_type = PrimitiveType::Points;
+    Common::SmallVector<SubmittedSampledTexture, 8> textures;
+  };
+
+  // Executes a previously captured draw call.
+  void DrawSubmittedDrawData(FramebufferManager* framebuffer_manager,
+                             const SubmittedDrawCallData& draw_call_data);
+
 protected:
   // When utility uniforms are used, the GX uniforms need to be re-written afterwards.
   static void InvalidateConstants();
@@ -163,6 +207,11 @@ protected:
   virtual void CommitBuffer(u32 num_vertices, u32 vertex_stride, u32 num_indices,
                             u32* out_base_vertex, u32* out_base_index);
 
+  // Binds the buffers most recently committed, so that a draw can be issued against them.
+  // Separated from CommitBuffer so that draws can rebind the buffers if the draws
+  // are triggered independently
+  virtual void BindCommittedBuffer(u32 vertex_stride);
+
   // Uploads uniform buffers for GX draws.
   virtual void UploadUniforms();
 
@@ -173,7 +222,7 @@ protected:
   u32 GetRemainingIndices(OpcodeDecoder::Primitive primitive) const;
 
   void CalculateZSlope(NativeVertexFormat* format);
-  void CalculateBinormals(NativeVertexFormat* format);
+  void CalculateNormals(NativeVertexFormat* format);
 
   BitSet32 UsedTextures() const;
 
@@ -198,11 +247,16 @@ protected:
   bool m_cull_all = false;
 
   IndexGenerator m_index_generator;
+  CPUCull m_cpu_cull;
 
 private:
   // Minimum number of draws per command buffer when attempting to preempt a readback operation.
   static constexpr u32 MINIMUM_DRAW_CALLS_PER_COMMAND_BUFFER_FOR_READBACK = 10;
 
+  void ProcessEmulatedMesh(PixelShaderManager& pixel_shader_manager,
+                           GeometryShaderManager& geometry_shader_manager,
+                           const AbstractPipeline* pipeline,
+                           std::span<const SubmittedSampledTexture> sampled_textures);
   void UpdatePipelineConfig();
   void UpdatePipelineObject();
 
@@ -216,6 +270,11 @@ private:
   std::vector<u32> m_cpu_accesses_this_frame;
   std::vector<u32> m_scheduled_command_buffer_kicks;
   bool m_allow_background_execution = true;
+
+  u64 m_ticks_elapsed = 0;
+
+  Common::EventHook m_frame_end_event;
+  Common::EventHook m_after_present_event;
 };
 
 extern std::unique_ptr<VertexManagerBase> g_vertex_manager;

@@ -51,13 +51,20 @@ struct PBMixerWM
 struct PBInitialTimeDelay
 {
   u16 on;
-  u16 addrMemHigh;
-  u16 addrMemLow;
-  u16 offsetLeft;
-  u16 offsetRight;
-  u16 targetLeft;
-  u16 targetRight;
+  u16 addr_hi;
+  u16 addr_lo;
+  u16 offset_left;
+  u16 offset_right;
+  u16 target_left;
+  u16 target_right;
 };
+
+struct PBUpdate
+{
+  u16 pb_offset;
+  u16 new_value;
+};
+using PBUpdateData = std::array<PBUpdate, 32>;
 
 // Update data - read these each 1ms subframe and use them!
 // It seems that to provide higher time precisions for MIDI events, some games
@@ -66,7 +73,15 @@ struct PBInitialTimeDelay
 struct PBUpdates
 {
   u16 num_updates[5];
-  u16 data_hi;  // These point to main RAM. Not sure about the structure of the data.
+  u16 data_hi;  // These point to main RAM.
+  u16 data_lo;
+};
+
+// Same for Wii, where frames are only 3 ms.
+struct PBUpdatesWii
+{
+  u16 num_updates[3];
+  u16 data_hi;
   u16 data_lo;
 };
 
@@ -121,7 +136,7 @@ struct PBDpopWM
 
 struct PBVolumeEnvelope
 {
-  u16 cur_volume;        // Volume at start of frame
+  s16 cur_volume;        // Volume at start of frame
   s16 cur_volume_delta;  // Signed per sample delta (96 samples per frame)
 };
 
@@ -177,10 +192,10 @@ struct PBADPCMLoopInfo
 
 struct PBLowPassFilter
 {
-  u16 enabled;
+  u16 on;
   s16 yn1;
   u16 a0;
-  u16 b0;
+  s16 b0;
 };
 
 struct AXPB
@@ -198,7 +213,7 @@ struct AXPB
   u16 is_stream;  // 1 = stream, anything else = one shot
 
   PBMixer mixer;
-  PBInitialTimeDelay initial_time_delay;
+  PBInitialTimeDelay itd;
   PBUpdates updates;
   PBDpop dpop;
   PBVolumeEnvelope vol_env;
@@ -213,22 +228,29 @@ struct AXPB
   u16 padding[24];
 };
 
+struct PBHighPassFilter
+{
+  u16 on;
+  u16 unk[3];
+};
+
 struct PBBiquadFilter
 {
-  u16 on;   // on = 2, off = 0
-  u16 xn1;  // History data
-  u16 xn2;
-  u16 yn1;
-  u16 yn2;
-  u16 b0;  // Filter coefficients
-  u16 b1;
-  u16 b2;
-  u16 a1;
-  u16 a2;
+  u16 on;
+  s16 xn1;  // History data
+  s16 xn2;
+  s16 yn1;
+  s16 yn2;
+  s16 b0;  // Filter coefficients
+  s16 b1;
+  s16 b2;
+  s16 a1;
+  s16 a2;
 };
 
 union PBInfImpulseResponseWM
 {
+  u16 on;  // 0: off, 2: biquad, other: low-pass
   PBLowPassFilter lpf;
   PBBiquadFilter biquad;
 };
@@ -249,15 +271,20 @@ struct AXPBWii
   u16 is_stream;  // 1 = stream, 0 = one shot
 
   PBMixerWii mixer;
-  PBInitialTimeDelay initial_time_delay;
+  PBInitialTimeDelay itd;
   PBDpopWii dpop;
+  PBUpdatesWii updates;  // Not present in all versions of the struct.
   PBVolumeEnvelope vol_env;
   PBAudioAddr audio_addr;
   PBADPCMInfo adpcm;
   PBSampleRateConverter src;
   PBADPCMLoopInfo adpcm_loop_info;
   PBLowPassFilter lpf;
-  PBBiquadFilter biquad;
+  union
+  {
+    PBHighPassFilter hpf;
+    PBBiquadFilter biquad;
+  };
 
   // WIIMOTE :D
   u16 remote;
@@ -268,7 +295,7 @@ struct AXPBWii
   PBSampleRateConverterWM remote_src;
   PBInfImpulseResponseWM remote_iir;
 
-  u16 pad[12];  // align us, captain! (32B)
+  u16 pad[2];  // align us, captain! (32B)
 };
 
 // TODO: All these enums have changed a lot for Wii

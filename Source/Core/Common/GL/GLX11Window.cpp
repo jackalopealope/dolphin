@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "Common/GL/GLX11Window.h"
-#include "Common/GL/GLContext.h"
 
 GLX11Window::GLX11Window(Display* display, Window parent_window, Colormap color_map, Window window,
                          int width, int height)
@@ -43,9 +42,8 @@ std::unique_ptr<GLX11Window> GLX11Window::Create(Display* display, Window parent
   Window window =
       XCreateWindow(display, parent_window, 0, 0, parent_attribs.width, parent_attribs.height, 0,
                     vi->depth, InputOutput, vi->visual, CWColormap, &attribs);
-  XSelectInput(display, parent_window, StructureNotifyMask);
   XMapWindow(display, window);
-  XSync(display, True);
+  XSync(display, False);
 
   return std::make_unique<GLX11Window>(display, parent_window, color_map, window,
                                        parent_attribs.width, parent_attribs.height);
