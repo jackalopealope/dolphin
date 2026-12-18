@@ -106,7 +106,7 @@ SerializedWiimoteState SerializeDesiredState(const DesiredWiimoteState& state)
     std::visit(
         [&s](const auto& arg) {
           using T = std::decay_t<decltype(arg)>;
-          static_assert(sizeof(arg) <= 6);
+          static_assert(sizeof(arg) <= 12);
           Common::BitCastPtr<T>(&s.data[s.length]) = arg;
           s.length += sizeof(arg);
         },

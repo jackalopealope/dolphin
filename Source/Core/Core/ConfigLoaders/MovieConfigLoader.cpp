@@ -88,6 +88,8 @@ static void LoadFromDTM(Config::Layer* config_layer, Movie::DTMHeader* dtm)
     config_layer->Set(Config::GetInfoForWiimoteSource(i),
                       is_using_wiimote ? WiimoteSource::Emulated : WiimoteSource::None);
   }
+  config_layer->Set(Config::GetInfoForWiimoteSource(WIIMOTE_BALANCE_BOARD),
+                    dtm->bBalanceBoard ? WiimoteSource::Emulated : WiimoteSource::None);
 }
 
 void SaveToDTM(Movie::DTMHeader* dtm)
@@ -133,6 +135,7 @@ void SaveToDTM(Movie::DTMHeader* dtm)
     else if (si_device == SerialInterface::SIDEVICE_GC_TARUKONGA)
       dtm->bongos |= 1 << i;
   }
+  dtm->bBalanceBoard = false;
   if (dtm->bWii)
   {
     for (int i = 0; i < MAX_WIIMOTES; ++i)
@@ -140,6 +143,8 @@ void SaveToDTM(Movie::DTMHeader* dtm)
       if (Config::Get(Config::GetInfoForWiimoteSource(i)) != WiimoteSource::None)
         dtm->controllers |= 1 << (i + 4);
     }
+    dtm->bBalanceBoard =
+        Config::Get(Config::GetInfoForWiimoteSource(WIIMOTE_BALANCE_BOARD)) != WiimoteSource::None;
   }
 
   // Settings which only existed in old Dolphin versions
