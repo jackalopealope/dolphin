@@ -18,5 +18,5 @@ jobs:
         with:
           name: Dolphin-BalanceBoard-Windows
           path: |
-  build/Binaries/**
+    build/Binaries/**
           if-no-files-found: error
