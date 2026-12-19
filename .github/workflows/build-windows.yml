@@ -18,6 +18,5 @@ jobs:
         with:
           name: Dolphin-BalanceBoard-Windows
           path: |
-            build/Binary/x64/Release/**
-            Binary/x64/Release/**
-          if-no-files-found: warn
+  build/Binaries/**
+          if-no-files-found: error
